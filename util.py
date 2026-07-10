@@ -87,10 +87,12 @@ def _transform_to_notebook_lite_url(privatebin_url: str, decryption_key: str) ->
     return result
 
 
-def encrypt_offline(text: str, password: str = "") -> dict:
+def encrypt_offline(text: str, password: str = "", key: str = "") -> dict:
     paste = Paste()
     paste.setVersion(2)
     paste.setCompression("zlib")
+    if key:
+        paste.setHash(key)
     paste.setText(text)
     if password:
         paste.setPassword(password)
@@ -124,11 +126,66 @@ def decrypt_offline(file_path: str, key: str = "", password: str = "") -> str:
     return paste.getText().decode()
 
 
+def decrypt_to_files(parsed: list, output_dir: str) -> list[str]:
+    if not parsed:
+        return []
+
+    if not isinstance(parsed[0], list):
+        raise ValueError("Invalid decrypted structure: expected [records, metadata] or [records]")
+
+    records = parsed[0]
+    metadata = parsed[1] if len(parsed) > 1 and isinstance(parsed[1], dict) else {}
+    title = (metadata.get("name") or "").strip()
+
+    target = pathlib.Path(output_dir)
+    if title:
+        target = target / title
+    target.mkdir(parents=True, exist_ok=True)
+
+    written: list[str] = []
+    seen: dict[str, int] = {}
+
+    for record in records:
+        name = record.get("name", "")
+        content = record.get("content", "")
+
+        # Unwrap code block if present
+        ext = ".md"
+        unwrapped = content
+        lines = content.split("\n")
+        if lines and lines[0].startswith("```") and lines[-1].strip() == "```":
+            lang = lines[0][3:].strip()
+            ext = f".{lang}" if lang else ".txt"
+            unwrapped = "\n".join(lines[1:-1])
+
+        # Reverse name transform: spaces → underscores
+        safe_name = name.replace(" ", "_").strip()
+        if not safe_name:
+            safe_name = "file"
+        base = safe_name + ext
+
+        # Handle duplicates
+        if base in seen:
+            seen[base] += 1
+            stem = safe_name + f"-{seen[base]}"
+            safe_name = stem
+        else:
+            seen[base] = 0
+
+        filename = safe_name + ext
+        filepath = target / filename
+        filepath.write_text(unwrapped, encoding="utf-8")
+        written.append(str(filepath))
+
+    return written
+
+
 def combine_files_to_json(
     file_paths: List[str],
     title: str = "",
     description: str = "",
     names: List[str] | None = None,
+    contents: List[str] | None = None,
 ) -> list:
     if not file_paths:
         return []
@@ -143,7 +200,10 @@ def combine_files_to_json(
         if not is_fd and not path.is_file():
             raise IOError(f"Not a file: {file_path}")
 
-        content = path.read_text(encoding="utf-8")
+        if contents and i < len(contents):
+            content = contents[i]
+        else:
+            content = path.read_text(encoding="utf-8")
         mtime = path.stat().st_mtime
         date_str = datetime.fromtimestamp(mtime).isoformat() + "Z"
 
@@ -151,6 +211,9 @@ def combine_files_to_json(
             record_name = names[i]
         else:
             record_name = path.stem
+
+        # Transform name: replace underscores with spaces and trim
+        record_name = record_name.replace("_", " ").strip()
 
         records.append({"name": record_name, "content": content, "date": date_str})
 

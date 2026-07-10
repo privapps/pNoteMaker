@@ -12,6 +12,7 @@ authors = [
   { name = "privapps" }
 ]
 requires-python = ">=3.11"
+scripts = { pNoteMaker = "cli:main" }
 dependencies = [
   "pbincli>=0.3.7",
 ]

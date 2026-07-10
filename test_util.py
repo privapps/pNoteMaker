@@ -12,6 +12,7 @@ from util import (
     _transform_to_notebook_lite_url,
     _validate_notebook_lite_url,
     combine_files_to_json,
+    decrypt_to_files,
 )
 
 
@@ -176,3 +177,137 @@ class TestFileCombination:
             assert result[0][0]["name"] == str(read_fd)
         finally:
             os.close(read_fd)
+
+    def test_combine_name_underscore_to_space(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            test_file = Path(tmpdir) / "my_file_name.md"
+            test_file.write_text("Content")
+            result = combine_files_to_json([str(test_file)])
+            assert result[0][0]["name"] == "my file name"
+
+    def test_combine_name_trim_whitespace(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            test_file = Path(tmpdir) / "  spaces  .md"
+            test_file.write_text("Content")
+            result = combine_files_to_json([str(test_file)])
+            assert result[0][0]["name"] == "spaces"
+
+    def test_combine_name_underscore_and_trim(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            test_file = Path(tmpdir) / "  my_file_name  .md"
+            test_file.write_text("Content")
+            result = combine_files_to_json([str(test_file)])
+            assert result[0][0]["name"] == "my file name"
+
+    def test_combine_custom_name_underscore_to_space(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            test_file = Path(tmpdir) / "test.md"
+            test_file.write_text("Content")
+            result = combine_files_to_json([str(test_file)], names=["my_custom_name"])
+            assert result[0][0]["name"] == "my custom name"
+
+
+class TestDecryptToFiles:
+    def test_unwrap_code_block(self):
+        parsed = [
+            [
+                {"name": "script", "content": "```py\nprint('hello')\n```", "date": "2025-01-01T00:00:00Z"},
+            ],
+            {"name": "My Project", "description": ""},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            assert len(written) == 1
+            assert written[0].endswith("script.py")
+            assert "print('hello')" in Path(written[0]).read_text()
+            assert Path(written[0]).read_text() == "print('hello')"
+            assert "My Project" in written[0]
+            assert "```" not in Path(written[0]).read_text()
+
+    def test_md_files_not_unwrapped(self):
+        parsed = [
+            [
+                {"name": "readme", "content": "# Title\n\nBody", "date": "2025-01-01T00:00:00Z"},
+            ],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            assert written[0].endswith("readme.md")
+            content = Path(written[0]).read_text()
+            assert content == "# Title\n\nBody"
+
+    def test_date_not_in_file(self):
+        parsed = [
+            [
+                {"name": "notes", "content": "Hello", "date": "2025-01-01T00:00:00Z"},
+            ],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            content = Path(written[0]).read_text()
+            assert "2025-01-01" not in content
+
+    def test_no_title_creates_files_directly(self):
+        parsed = [
+            [
+                {"name": "doc", "content": "Body", "date": "2025-01-01T00:00:00Z"},
+            ],
+            {"name": "", "description": ""},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            assert len(written) == 1
+            assert written[0].endswith("doc.md")
+            assert Path(written[0]).parent == Path(tmpdir)
+
+    def test_duplicate_names_get_index(self):
+        parsed = [
+            [
+                {"name": "same", "content": "A", "date": ""},
+                {"name": "same", "content": "B", "date": ""},
+                {"name": "same", "content": "C", "date": ""},
+            ],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            assert len(written) == 3
+            names = [Path(p).name for p in written]
+            assert names[0] == "same.md"
+            assert names[1] == "same-1.md"
+            assert names[2] == "same-2.md"
+            assert Path(written[0]).read_text() == "A"
+            assert Path(written[1]).read_text() == "B"
+            assert Path(written[2]).read_text() == "C"
+
+    def test_wrapped_and_md_mixed(self):
+        parsed = [
+            [
+                {"name": "readme", "content": "# Hi", "date": ""},
+                {"name": "run", "content": "```sh\necho hi\n```", "date": ""},
+                {"name": "data", "content": "raw text", "date": ""},
+            ],
+            {"name": "Test", "description": ""},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            assert len(written) == 3
+            exts = [Path(p).suffix for p in written]
+            assert exts[0] == ".md"
+            assert exts[1] == ".sh"
+            assert exts[2] == ".md"
+            assert Path(written[1]).read_text() == "echo hi"
+
+    def test_empty_input(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files([], tmpdir)
+            assert written == []
+
+    def test_spaces_underscore_reversal(self):
+        parsed = [
+            [
+                {"name": "my file name", "content": "x", "date": ""},
+            ],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            assert Path(written[0]).name == "my_file_name.md"

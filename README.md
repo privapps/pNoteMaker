@@ -19,12 +19,27 @@ uv run cli.py encrypt file1.txt file2.txt
 uv run cli.py encrypt file1.txt file2.txt -p mypassword
 uv run cli.py encrypt file1.txt file2.txt -t "My Title" -d "Description"
 uv run cli.py encrypt file1.txt file2.txt -n "Secret" -n "Config"
+uv run cli.py encrypt file1.txt file2.txt -k <base58-key>
+```
+
+Or encrypt all files in a folder:
+
+```bash
+uv run cli.py encrypt -f /path/to/folder
+uv run cli.py encrypt -f /path/to/folder -p mypassword
+uv run cli.py encrypt -f /path/to/folder -t "My Title" -d "Description"
 ```
 
 - `-p` — optional password
-- `-t` — title metadata
+- `-t` — title metadata (defaults to folder name when using `-f`)
 - `-d` — description metadata
 - `-n` — record name per file (repeatable; defaults to filename without extension)
+- `-k` — symmetric key for encryption (base58-encoded; auto-generated if omitted)
+- `-f` — folder to encrypt (mutually exclusive with file arguments)
+
+When using `-f`, files are sorted alphabetically by filename. Non-markdown files are automatically wrapped in code blocks with language hints based on file extension.
+
+File names are transformed: underscores become spaces and whitespace is trimmed.
 
 Outputs `<key>.json` and prints the symmetric key to stdout.
 
@@ -33,12 +48,26 @@ Outputs `<key>.json` and prints the symmetric key to stdout.
 Decrypt an encrypted JSON file:
 
 ```bash
-uv run cli.py decrypt -f <key>.json
-uv run cli.py decrypt -f <key>.json -k <key>
-uv run cli.py decrypt -f <key>.json -p mypassword
+uv run cli.py decrypt <key>.json
+uv run cli.py decrypt <key>.json -k <key>
+uv run cli.py decrypt <key>.json -p mypassword
 ```
 
 Outputs decrypted content as pretty JSON.
+
+#### Reconstruct original files
+
+```bash
+uv run cli.py decrypt <key>.json -o ./out
+```
+
+Reverts `encrypt --folder` by writing individual files back to disk.
+
+- `-o` — output directory; if a title exists in the metadata, files go into a `<title>` subfolder within it.
+- Non-markdown files that were wrapped in ```` ```lang ```` blocks are unwrapped and restored to their original extension.
+- Markdown files stay as `.md`.
+- Dates from the encrypted data are printed to stdout (one line per file: `name`, `date`, `path`) but never written into the files themselves.
+- Duplicate record names are auto-indexed (e.g. `script.py`, `script-1.py`, `script-2.py`).
 
 ### Publish to PrivateBin server
 
