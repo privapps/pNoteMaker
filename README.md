@@ -2,6 +2,12 @@
 
 Offline encryption and PrivateBin paste utilities.
 
+Two implementations of the same format:
+- **Python** (`cli.py`) — full feature set: `encrypt`, `decrypt`, `publish`
+- **Rust** (`rust/`) — single self-contained binary: `encrypt`, `decrypt` (no `publish`)
+
+Both are wire-compatible: files encrypted by one decrypt in the other, and both interoperate with PrivateBin v2 servers.
+
 ## Setup
 
 ```bash
@@ -81,8 +87,41 @@ uv run cli.py publish -f <key>.json --server https://my-server.com/
 uv run cli.py publish -f <key>.json --expiry 1week --burn-after-read
 ```
 
+## Rust binary
+
+A single self-contained binary (`pNoteMaker`) implementing `encrypt` and `decrypt`. No Python runtime or installs required — the decrypted output, filename conventions, and wire format are identical to the Python version.
+
+### Build
+
+```bash
+cd rust
+make build
+# binary at target/release/pNoteMaker
+```
+
+### Usage
+
+All `encrypt`/`decrypt` flags match the Python CLI (`-p`, `-t`, `-d`, `-n`, `-k`, `-f`, `-o`). The `publish` command is not implemented in the Rust binary.
+
+```bash
+./target/release/pNoteMaker encrypt file1.txt file2.txt -t "My Title"
+./target/release/pNoteMaker encrypt -f /path/to/folder -p mypassword
+./target/release/pNoteMaker decrypt <key>.json
+./target/release/pNoteMaker decrypt <key>.json -p mypassword -o ./out
+```
+
 ## Tests
+
+Python:
 
 ```bash
 uv run pytest test_util.py -v
+```
+
+Rust:
+
+```bash
+cd rust
+make test
+make check   # clippy + fmt
 ```

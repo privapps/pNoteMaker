@@ -1,0 +1,14 @@
+[
+  {
+    "file": "no_password.json",
+    "key": "5hVKcmTg1PbzYZVRyUoveNpYcZN2XCDf1LNp9n4TQgfA",
+    "password": "",
+    "plaintext": "Rust fixture plaintext\nLine two"
+  },
+  {
+    "file": "with_password.json",
+    "key": "9RY1Hu9G6CTH2KBXDeopJBjhnNgg6w23uAudfBR6aU4Q",
+    "password": "s3cr3t-password",
+    "plaintext": "Password-protected fixture text"
+  }
+]
