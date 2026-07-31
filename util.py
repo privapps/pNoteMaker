@@ -135,7 +135,7 @@ def decrypt_to_files(parsed: list, output_dir: str) -> list[str]:
 
     records = parsed[0]
     metadata = parsed[1] if len(parsed) > 1 and isinstance(parsed[1], dict) else {}
-    title = (metadata.get("name") or "").strip()
+    title = (metadata.get("name") or "").strip().replace("/", "_").replace("\\", "_")
 
     target = pathlib.Path(output_dir)
     if title:
@@ -144,8 +144,12 @@ def decrypt_to_files(parsed: list, output_dir: str) -> list[str]:
 
     written: list[str] = []
     seen: dict[str, int] = {}
+    # Keep lexicographic filename order aligned with record order.  Two digits
+    # are used for short collections, while larger collections widen the
+    # prefix so that (for example) record 100 sorts after record 99.
+    index_width = max(2, len(str(len(records))))
 
-    for record in records:
+    for index, record in enumerate(records, start=1):
         name = record.get("name", "")
         content = record.get("content", "")
 
@@ -159,7 +163,7 @@ def decrypt_to_files(parsed: list, output_dir: str) -> list[str]:
             unwrapped = "\n".join(lines[1:-1])
 
         # Reverse name transform: spaces → underscores
-        safe_name = name.replace(" ", "_").strip()
+        safe_name = name.replace("/", "_").replace("\\", "_").replace(" ", "_").strip()
         if not safe_name:
             safe_name = "file"
         base = safe_name + ext
@@ -172,7 +176,8 @@ def decrypt_to_files(parsed: list, output_dir: str) -> list[str]:
         else:
             seen[base] = 0
 
-        filename = safe_name + ext
+        prefix = f"{index:0{index_width}d}_"
+        filename = prefix + safe_name + ext
         filepath = target / filename
         filepath.write_text(unwrapped, encoding="utf-8")
         written.append(str(filepath))

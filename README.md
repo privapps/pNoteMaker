@@ -64,10 +64,12 @@ uv run cli.py decrypt <key>.json -o ./out
 Reverts `encrypt --folder` by writing individual files back to disk.
 
 - `-o` — output directory; if a title exists in the metadata, files go into a `<title>` subfolder within it.
+- Output filenames are prefixed with their one-based record order using at least two zero-padded digits (for example, `01_script.py`, `02_config.yaml`, …). The numeric width expands as needed for more than 99 records, so lexicographic filename order matches the original record order.
+- `/` and `\` in titles and record names are replaced with `_`, so decryption does not create nested directories.
 - Non-markdown files that were wrapped in ```` ```lang ```` blocks are unwrapped and restored to their original extension.
 - Markdown files stay as `.md`.
 - Dates from the encrypted data are printed to stdout (one line per file: `name`, `date`, `path`) but never written into the files themselves.
-- Duplicate record names are auto-indexed (e.g. `script.py`, `script-1.py`, `script-2.py`).
+- Duplicate record names remain uniquely indexed after the order prefix (for example, `01_script.py`, `02_script-1.py`, `03_script-2.py`).
 
 ### Publish to PrivateBin server
 

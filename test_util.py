@@ -218,7 +218,7 @@ class TestDecryptToFiles:
         with tempfile.TemporaryDirectory() as tmpdir:
             written = decrypt_to_files(parsed, tmpdir)
             assert len(written) == 1
-            assert written[0].endswith("script.py")
+            assert written[0].endswith("01_script.py")
             assert "print('hello')" in Path(written[0]).read_text()
             assert Path(written[0]).read_text() == "print('hello')"
             assert "My Project" in written[0]
@@ -232,7 +232,7 @@ class TestDecryptToFiles:
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             written = decrypt_to_files(parsed, tmpdir)
-            assert written[0].endswith("readme.md")
+            assert written[0].endswith("01_readme.md")
             content = Path(written[0]).read_text()
             assert content == "# Title\n\nBody"
 
@@ -257,7 +257,7 @@ class TestDecryptToFiles:
         with tempfile.TemporaryDirectory() as tmpdir:
             written = decrypt_to_files(parsed, tmpdir)
             assert len(written) == 1
-            assert written[0].endswith("doc.md")
+            assert written[0].endswith("01_doc.md")
             assert Path(written[0]).parent == Path(tmpdir)
 
     def test_duplicate_names_get_index(self):
@@ -272,9 +272,9 @@ class TestDecryptToFiles:
             written = decrypt_to_files(parsed, tmpdir)
             assert len(written) == 3
             names = [Path(p).name for p in written]
-            assert names[0] == "same.md"
-            assert names[1] == "same-1.md"
-            assert names[2] == "same-2.md"
+            assert names[0] == "01_same.md"
+            assert names[1] == "02_same-1.md"
+            assert names[2] == "03_same-2.md"
             assert Path(written[0]).read_text() == "A"
             assert Path(written[1]).read_text() == "B"
             assert Path(written[2]).read_text() == "C"
@@ -297,6 +297,30 @@ class TestDecryptToFiles:
             assert exts[2] == ".md"
             assert Path(written[1]).read_text() == "echo hi"
 
+    def test_prefixes_preserve_record_order(self):
+        parsed = [[
+            {"name": "z-last", "content": "z", "date": ""},
+            {"name": "a-first", "content": "a", "date": ""},
+            {"name": "middle", "content": "m", "date": ""},
+        ]]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            names = [Path(path).name for path in written]
+            assert names == ["01_z-last.md", "02_a-first.md", "03_middle.md"]
+            assert sorted(names) == names
+
+    def test_prefix_widens_for_more_than_99_records(self):
+        records = [
+            {"name": f"file-{index}", "content": str(index), "date": ""}
+            for index in range(100)
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files([records], tmpdir)
+            names = [Path(path).name for path in written]
+            assert names[0] == "001_file-0.md"
+            assert names[-1] == "100_file-99.md"
+            assert sorted(names) == names
+
     def test_empty_input(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             written = decrypt_to_files([], tmpdir)
@@ -310,4 +334,21 @@ class TestDecryptToFiles:
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             written = decrypt_to_files(parsed, tmpdir)
-            assert Path(written[0]).name == "my_file_name.md"
+            assert Path(written[0]).name == "01_my_file_name.md"
+
+    def test_path_separators_are_flattened(self):
+        parsed = [
+            [
+                {"name": "ODS Table/Query", "content": "```sql\nselect 1\n```", "date": ""},
+                {"name": r"Windows\Path", "content": "text", "date": ""},
+            ],
+            {"name": "Project/Notes", "description": ""},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            written = decrypt_to_files(parsed, tmpdir)
+            names = [Path(path).name for path in written]
+            output_dir = Path(tmpdir) / "Project_Notes"
+
+            assert names == ["01_ODS_Table_Query.sql", "02_Windows_Path.md"]
+            assert all(Path(path).parent == output_dir for path in written)
+            assert output_dir.is_dir()
