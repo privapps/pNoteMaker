@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pnotemaker"
+dynamic = ["version"]
+description = "Offline encryption and decryption utilities for the PrivateBin v2 format"
+readme = { text = "Offline encryption and decryption utilities for the PrivateBin v2 format", content-type = "text/plain" }
+license = { text = "MIT" }
+authors = [
+  { name = "privapps" }
+]
+requires-python = ">=3.11"
+scripts = { pNoteMaker = "pnotemaker.cli:main" }
+dependencies = [
+  "pbincli>=0.3.7",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=7.0",
+  "pytest-cov>=4.0",
+]
+
+[tool.uv]
+managed = true
+
+[tool.hatch.version]
+source = "vcs"
+tag-pattern = '^v(?P<version>\d+\.\d+\.\d+)$'
+fallback-version = "0.0.1"
+raw-options = { search_parent_directories = true, version_scheme = "only-version", local_scheme = "no-local-version" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["pnotemaker"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "pnotemaker",
+  "tests",
+]
+
+[tool.hatch.build.hooks.vcs]
+version-file = "pnotemaker/_version.py"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]

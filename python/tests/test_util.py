@@ -7,10 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from util import (
+from pnotemaker.util import (
     _detect_format,
-    _transform_to_notebook_lite_url,
-    _validate_notebook_lite_url,
     combine_files_to_json,
     decrypt_to_files,
 )
@@ -32,51 +30,6 @@ class TestFormatDetection:
     def test_detect_format_unknown(self):
         assert _detect_format("data.txt") == "plaintext"
         assert _detect_format("file.unknown") == "plaintext"
-
-
-class TestURLTransformation:
-    def test_transform_privatebin_to_notebook_lite(self):
-        privatebin_url = "https://paste.i2pd.xyz/?a4f313580c148670#F21RSQNzWKceDmTq4CopMEN8FviZzxLNynUSHamEMn2v"
-        decryption_key = "F21RSQNzWKceDmTq4CopMEN8FviZzxLNynUSHamEMn2v"
-        result = _transform_to_notebook_lite_url(privatebin_url, decryption_key)
-        expected = "https://privapps.github.io/Notebook-lite/index.html#F21RSQNzWKceDmTq4CopMEN8FviZzxLNynUSHamEMn2v@https://paste.i2pd.xyz/?a4f313580c148670"
-        assert result == expected
-
-    def test_transform_with_different_server(self):
-        privatebin_url = "https://paste.eccologic.net/?xyz123#ABC789"
-        decryption_key = "ABC789"
-        result = _transform_to_notebook_lite_url(privatebin_url, decryption_key)
-        assert result.startswith("https://privapps.github.io/Notebook-lite/index.html#ABC789@")
-        assert "https://paste.eccologic.net/?xyz123" in result
-
-    def test_transform_includes_decryption_key_and_separator(self):
-        privatebin_url = "https://paste.example.com/?123#key456"
-        decryption_key = "key456"
-        result = _transform_to_notebook_lite_url(privatebin_url, decryption_key)
-        assert "#key456@https://" in result
-        assert "paste.example.com/?123" in result
-
-
-class TestURLValidation:
-    def test_validate_correct_format(self):
-        valid_url = "https://privapps.github.io/Notebook-lite/index.html#KEY@https://paste.i2pd.xyz/?id123"
-        assert _validate_notebook_lite_url(valid_url) is True
-
-    def test_validate_missing_https_in_fragment(self):
-        invalid_url = "https://privapps.github.io/Notebook-lite/index.html#KEY@paste.i2pd.xyz/?id123"
-        assert _validate_notebook_lite_url(invalid_url) is False
-
-    def test_validate_empty_url(self):
-        assert _validate_notebook_lite_url("") is False
-
-    def test_validate_none_url(self):
-        assert _validate_notebook_lite_url(None) is False
-
-    def test_transform_output_always_valid(self):
-        privatebin_url = "https://paste.i2pd.xyz/?abc123#KEY789"
-        decryption_key = "KEY789"
-        result = _transform_to_notebook_lite_url(privatebin_url, decryption_key)
-        assert _validate_notebook_lite_url(result) is True
 
 
 class TestFileCombination:

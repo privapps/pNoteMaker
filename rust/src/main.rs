@@ -9,10 +9,7 @@ use pnotemaker::crypto::{decrypt_paste_json_with_optional_key, encrypt_to_paste_
 use pnotemaker::reconstruct::decrypt_to_files;
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "pNoteMaker",
-    about = "Private notebook utility"
-)]
+#[command(name = "pNoteMaker", version, about = "Private notebook utility")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,

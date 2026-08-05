@@ -7,6 +7,15 @@ dist/
 *.egg-info/
 build/
 *.json
-!pyproject.toml
+.claude/
+.codex/
+graphify-out/
+openspec/
+tmp/
 rust/target/
+.agents
+.archive/
+
+!pyproject.toml
 !rust/tests/fixtures/*.json
+

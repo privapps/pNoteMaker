@@ -1,0 +1,389 @@
+# A release is started by the successful CI run for a push to main.  The
+# prepare job creates the tag before any package is built, so every artifact in
+# a release uses the same version.
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.repository }}-release-main
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Calculate and tag release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out pushed commit with release credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+
+      - name: Calculate and create or reuse annotated version tag
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+
+          valid_tag_regex='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          existing_tag="$(git tag --points-at "$TARGET_SHA" | grep -E "$valid_tag_regex" | sort -V | tail -n 1 || true)"
+
+          if [[ -n "$existing_tag" ]]; then
+            tag="$existing_tag"
+          else
+            latest_tag="$(git tag --list 'v*' | grep -E "$valid_tag_regex" | sort -V | tail -n 1 || true)"
+            tag="$(python3 - "$latest_tag" <<'PY'
+          import re
+          import sys
+
+          latest = sys.argv[1]
+          if not latest:
+              print("v0.0.1")
+          else:
+              match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", latest)
+              if match is None:
+                  raise SystemExit("latest tag is not a valid semantic version")
+              major, minor, patch = (int(part) for part in match.groups())
+              print(f"v{major}.{minor}.{patch + 1}")
+          PY
+            )"
+          fi
+
+          verify_tag() {
+            local candidate="$1"
+            local tag_type tagged_commit
+            tag_type="$(git cat-file -t "$candidate" 2>/dev/null || true)"
+            [[ "$tag_type" == tag ]] || {
+              echo "Tag $candidate exists but is not annotated" >&2
+              return 1
+            }
+            tagged_commit="$(git rev-parse --verify "${candidate}^{}")"
+            [[ "$tagged_commit" == "$TARGET_SHA" ]] || {
+              echo "Tag $candidate does not point at $TARGET_SHA" >&2
+              return 1
+            }
+          }
+
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            verify_tag "$tag"
+            echo "Reusing annotated tag $tag"
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag --annotate "$tag" "$TARGET_SHA" --message "Release $tag"
+            if ! git push origin "refs/tags/$tag"; then
+              # A retry or another queued runner may have created this exact tag.
+              git tag --delete "$tag" >/dev/null
+              git fetch origin "refs/tags/$tag:refs/tags/$tag"
+              verify_tag "$tag"
+            fi
+          fi
+
+          verify_tag "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+  python:
+    name: Build Python distributions
+    needs: prepare
+    if: needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      SETUPTOOLS_SCM_PRETEND_VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out tagged release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Make the release tag visible to hatch-vcs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --force origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse "$RELEASE_TAG^")" = "$TARGET_SHA"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+
+      - name: Build wheel and sdist with release version
+        working-directory: python
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="$RUNNER_TEMP/pnotemaker-python-dist"
+          mkdir -p "$output_dir"
+          uv sync --locked --dev
+          uv build --out-dir "$output_dir"
+          test "$(find "$output_dir" -maxdepth 1 -type f -name "pnotemaker-$RELEASE_VERSION-*.whl" | wc -l)" -eq 1
+          test "$(find "$output_dir" -maxdepth 1 -type f -name "pnotemaker-$RELEASE_VERSION.tar.gz" | wc -l)" -eq 1
+
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-dists
+          path: ${{ runner.temp }}/pnotemaker-python-dist/*
+          if-no-files-found: error
+
+  rust:
+    name: Build Rust ${{ matrix.target }}
+    needs: [prepare, python]
+    if: needs.prepare.result == 'success' && needs.python.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            archive: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-latest
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            runner: macos-13
+            archive: tar.gz
+          - target: aarch64-apple-darwin
+            runner: macos-14
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            archive: zip
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      TARGET: ${{ matrix.target }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out pushed commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Rust toolchain and target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Set up Python for Cargo metadata synchronization
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Synchronize temporary Cargo package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - "$RELEASE_VERSION" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit(f"invalid release version: {version}")
+
+          manifest = Path("rust/Cargo.toml")
+          text = manifest.read_text()
+          package_match = re.search(r"(?ms)^\[package\]\n(.*?)(?=^\[|\Z)", text)
+          if package_match is None:
+              raise SystemExit("Cargo.toml has no [package] section")
+          package = package_match.group(1)
+          package, count = re.subn(
+              r'(?m)^(version\s*=\s*)"[^"]+"$',
+              rf'\g<1>"{version}"',
+              package,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("Cargo.toml [package] version was not found exactly once")
+          text = text[:package_match.start(1)] + package + text[package_match.end(1):]
+          manifest.write_text(text)
+
+          lockfile = Path("rust/Cargo.lock")
+          text = lockfile.read_text()
+          blocks = list(re.finditer(r"(?ms)^\[\[package\]\]\n.*?(?=^\[\[package\]\]|\Z)", text))
+          matches = [block for block in blocks if re.search(r'^name = "pnotemaker"$', block.group(0), re.MULTILINE)]
+          if len(matches) != 1:
+              raise SystemExit(f"Cargo.lock has {len(matches)} pnotemaker package entries")
+          block = matches[0].group(0)
+          block, count = re.subn(
+              r'(?m)^(version\s*=\s*)"[^"]+"$',
+              rf'\g<1>"{version}"',
+              block,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("Cargo.lock pnotemaker version was not found exactly once")
+          text = text[:matches[0].start()] + block + text[matches[0].end():]
+          lockfile.write_text(text)
+
+          print(f"temporary Cargo.toml and Cargo.lock versions set to {version}")
+          PY
+          cargo metadata --manifest-path rust/Cargo.toml --locked --no-deps --format-version 1 >/dev/null
+
+      - name: Install ARM64 Linux linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes gcc-aarch64-linux-gnu
+          echo 'CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc' >> "$GITHUB_ENV"
+
+      - name: Build release binary
+        working-directory: rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "$TARGET"
+
+      - name: Download Python distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-dists
+          path: python-dist
+
+      - name: Stage Unix archive
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_dir="package/pNoteMaker-$TARGET"
+          mkdir -p "$package_dir/python"
+          cp "rust/target/$TARGET/release/pNoteMaker" "$package_dir/pNoteMaker"
+          cp python-dist/* "$package_dir/python/"
+          tar -czf "pNoteMaker-$TARGET.tar.gz" -C package "pNoteMaker-$TARGET"
+
+      - name: Stage Windows archive
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_dir="package/pNoteMaker-$TARGET"
+          mkdir -p "$package_dir/python"
+          cp "rust/target/$TARGET/release/pNoteMaker.exe" "$package_dir/pNoteMaker.exe"
+          cp python-dist/* "$package_dir/python/"
+
+      - name: Create Windows archive
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: >-
+          Compress-Archive
+          -Path "package/pNoteMaker-$env:TARGET/*"
+          -DestinationPath "pNoteMaker-$env:TARGET.zip"
+          -Force
+
+      - name: Upload Rust archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-${{ matrix.target }}
+          path: pNoteMaker-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, python, rust]
+    if: >-
+      needs.prepare.result == 'success' &&
+      needs.python.result == 'success' &&
+      needs.rust.result == 'success' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out pushed commit for release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Download Python distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-dists
+          path: release-assets/python
+
+      - name: Download Rust archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: rust-*
+          path: release-assets/archives
+          merge-multiple: true
+
+      - name: Assemble release assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp release-assets/python/* release-assets/
+          cp release-assets/archives/* release-assets/
+          rm -rf release-assets/python release-assets/archives
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort)
+          ((${#assets[@]} > 0))
+          (cd release-assets && sha256sum -- "${assets[@]}" > SHA256SUMS)
+          test "$(wc -l < release-assets/SHA256SUMS)" -eq "${#assets[@]}"
+
+      - name: Verify release assets, checksums, and archive executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/verify_release_assets.py release-assets "$VERSION"
+
+      - name: Create or reuse GitHub Release and upload assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)"
+          if [[ -z "$release_id" ]]; then
+            gh release create "$TAG" \
+              --verify-tag \
+              --title "pNoteMaker $TAG" \
+              --generate-notes
+          fi
+          gh release upload "$TAG" release-assets/* --clobber

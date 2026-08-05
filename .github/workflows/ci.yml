@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Python and Rust
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+
+      - name: Install Python project
+        working-directory: python
+        run: uv sync --locked --dev
+
+      - name: Run Python tests
+        working-directory: python
+        run: uv run pytest
+
+      - name: Build Python distributions
+        working-directory: python
+        run: uv build
+
+      - name: Check Python CLI version
+        working-directory: python
+        run: uv run pNoteMaker --version
+
+      - name: Check Rust formatting
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: Run Rust Clippy with warnings denied
+        working-directory: rust
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Run Rust tests
+        working-directory: rust
+        run: cargo test --all-targets --all-features --locked
+
+      - name: Build Rust release binary
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Check Rust CLI version
+        working-directory: rust
+        run: ./target/release/pNoteMaker --version
